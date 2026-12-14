@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>疫苗保護力衰退模型 Vaccine Waning Model</title>
+<style>
+:root{--bg:#0d1526;--card:#16213a;--card2:#1b2a4a;--ink:#e8eefc;--mut:#9db0d6;--acc:#4cc9f0;--acc2:#ffd166;--bad:#ff6b8a;--good:#5eeaa0;--line:#2b3d66}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:linear-gradient(180deg,#0a1120,var(--bg));color:var(--ink);line-height:1.55}
+header{padding:22px 16px 8px;max-width:1180px;margin:auto}h1{margin:0;font-size:clamp(1.4rem,4vw,2.2rem)}h1 .en{color:var(--acc);font-size:.62em;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);max-width:78ch}.wrap{max-width:1180px;margin:auto;padding:12px 16px 30px;display:grid;gap:14px}
+.grid{display:grid;grid-template-columns:320px 1fr;gap:14px}@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:.1em 0 .6em;font-size:1.05rem}.card h3{margin:.8em 0 .4em;font-size:.95rem;color:var(--acc)}
+label{display:block;font-size:.86rem;color:var(--mut);margin:12px 0 2px}label b{color:var(--ink);float:right;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}select,button{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:9px;padding:8px 12px;font:inherit}
+button{cursor:pointer}button:hover{border-color:var(--acc)}.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+canvas{width:100%;height:auto;display:block;background:#0a1224;border:1px solid var(--line);border-radius:10px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.kpi{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px}.kpi .v{font-size:1.45rem;font-weight:700;font-variant-numeric:tabular-nums}.kpi .k{color:var(--mut);font-size:.8rem}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums}th:first-child,td:first-child{text-align:left}
+.legend{font-size:.82rem;color:var(--mut)}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin:0 4px 0 10px}
+.note{font-size:.86rem;color:var(--mut)}code{background:#0a1224;padding:1px 5px;border-radius:5px;color:var(--acc2)}
+footer{max-width:1180px;margin:auto;padding:0 16px 34px;color:var(--mut);font-size:.84rem}
+</style>
+</head>
+<body>
+<header>
+<h1>疫苗保護力衰退模型<span class="en">Vaccine Waning Model</span></h1>
+<p class="sub">把「抗體衰減 → 保護力（VE）下降 → 族群傳播」耦合在一起：每位接種者的衰減速率不同（對數常態異質性），
+保護力由抗體濃度的 Hill 函數決定，再把族群切成異質性分層、各自跑 SIR 動力學、共享同一個感染力。
+可調整追加劑（booster）時機與覆蓋率，比較有／無追加劑的突破性感染與疫情規模。</p>
+<p class="sub">⚠️ 教學模型，參數為合成示意值，非任何真實疫苗的臨床數據，非醫療建議。</p>
+</header>
+<div class="wrap">
+<div class="grid">
+<section class="card" aria-label="參數控制">
+<h2>參數</h2>
+<div class="row" id="presets">
+<button data-preset="typical">典型衰退</button>
+<button data-preset="fast">快速衰退</button>
+<button data-preset="durable">持久保護</button>
+<button data-preset="hetero">高度異質</button>
+</div>
+<label>基本再生數 R₀ <b id="v-r0"></b></label><input type="range" id="r0" min="1.2" max="8" step="0.1">
+<label>接種覆蓋率 <b id="v-coverage"></b></label><input type="range" id="coverage" min="0" max="0.98" step="0.01">
+<label>抗體半衰期中位數（天） <b id="v-halfLife"></b></label><input type="range" id="halfLife" min="30" max="720" step="5">
+<label>衰減速率異質性 σ（對數常態） <b id="v-sigma"></b></label><input type="range" id="sigma" min="0" max="1.2" step="0.05">
+<label>初始抗體濃度（×IC₅₀） <b id="v-a0"></b></label><input type="range" id="a0" min="1" max="60" step="1">
+<label>最高保護力 VE<sub>max</sub> <b id="v-veMax"></b></label><input type="range" id="veMax" min="0.5" max="0.99" step="0.01">
+<label>追加劑月份（0 = 不打） <b id="v-boosterMonth"></b></label><input type="range" id="boosterMonth" min="0" max="18" step="1">
+<label>追加劑覆蓋率（接種者中） <b id="v-boosterCoverage"></b></label><input type="range" id="boosterCoverage" min="0" max="1" step="0.05">
+<label>追加劑抗體提升倍數 <b id="v-boosterFold"></b></label><input type="range" id="boosterFold" min="1" max="20" step="0.5">
+<label>模擬期間（月） <b id="v-horizonMonths"></b></label><input type="range" id="horizonMonths" min="6" max="36" step="1">
+<div class="row"><button id="reset">重設預設值</button></div>
+<h3>模型方程式</h3>
+<p class="note">個體抗體 <code>A(t)=A₀·e^(−λt)</code>，λ 依對數常態分布（中位數 = ln2/半衰期，離散 σ）。<br>
+保護力 <code>VE(A)=VE_max·A^h/(A^h+IC₅₀^h)</code>，h=1.6，IC₅₀ 歸一化為 1。<br>
+分層 SIR：<code>dSⱼ/dt=−β(1−VEⱼ)Sⱼ·I/N</code>，β=R₀·γ，感染期 7 天。
+追加劑把該分層一部分易感者移到「已追加」子層，抗體時鐘歸零並乘上提升倍數。</p>
+</section>
+<div style="display:grid;gap:14px;align-content:start">
+<section class="card"><h2>關鍵指標（有追加劑情境）</h2><div class="kpis" id="kpis"></div>
+<p class="legend" id="insight"></p></section>
+<section class="card"><h2>平均保護力與有效再生數</h2>
+<canvas id="chart-ve" width="860" height="320"></canvas>
+<p class="legend"><span class="dot" style="background:#4cc9f0"></span>平均 VE（接種者）
+<span class="dot" style="background:#ffd166"></span>R<sub>eff</sub>（含覆蓋率與自然免疫，右軸概念）
+<span class="dot" style="background:#ff6b8a"></span>R<sub>eff</sub>=1 門檻</p></section>
+<section class="card"><h2>疫情曲線：現症感染比例</h2>
+<canvas id="chart-epi" width="860" height="320"></canvas>
+<p class="legend"><span class="dot" style="background:#4cc9f0"></span>有追加劑
+<span class="dot" style="background:#ff6b8a"></span>無追加劑（對照）</p></section>
+<section class="card"><h2>情境比較</h2>
+<table><thead><tr><th>指標</th><th>有追加劑</th><th>無追加劑</th><th>差異</th></tr></thead>
+<tbody id="cmp-body"></tbody></table>
+<p class="note">「突破性感染」= 接種者（含已追加）累計感染佔總人口比例。族群為封閉、均勻混合的合成示意族群；
+未納入年齡結構、變異株免疫逃逸、行為改變或重症保護力（通常衰退較慢）。</p></section>
+</div>
+</div>
+</div>
+<footer>免責聲明：本頁為非營利教育用途的教學模型，使用合成示意參數，不代表任何真實疫苗或疾病，
+不構成醫療或公共衛生建議。接種與追加劑決策請依官方指引與醫師評估。</footer>
+<script>
+'use strict';
+/* ---------- core math ---------- */
+var HILL=1.6, GAMMA=1/7; // infectious period 7 days
+function antibody(tDays,lambda,a0){return a0*Math.exp(-lambda*tDays);}
+function veFromAntibody(a,veMax){var ah=Math.pow(Math.max(a,0),HILL);return veMax*ah/(ah+1);} // IC50=1
+// inverse standard normal CDF (Acklam approximation)
+function normInv(p){
+  var a=[-3.969683028665376e1,2.209460984245205e2,-2.759285984469534e2,1.383577518672690e2,-3.066479806614716e1,2.506628277459239e0];
+  var b=[-5.447609879822406e1,1.615858368580409e2,-1.556989798598866e2,6.680131188771972e1,-1.328068155288572e1];
+  var c=[-7.784894002430293e-3,-3.223964580411365e-1,-2.400758277161838e0,-2.549732539343734e0,4.374664141464968e0,2.938163982698783e0];
+  var d=[7.784695709041462e-3,3.224671290700398e-1,2.445134137142996e0,3.754408661907416e0];
+  var plow=0.02425,phigh=1-plow,q,r,x;
+  function tail(qq){
+    var num=(((((c[0]*qq+c[1])*qq+c[2])*qq+c[3])*qq+c[4])*qq+c[5]);
+    var den=((((d[0]*qq+d[1])*qq+d[2])*qq+d[3])*qq+1);
+    return num/den;
+  }
+  if(p<plow){q=Math.sqrt(-2*Math.log(p));x=tail(q);}
+  else if(p>phigh){q=Math.sqrt(-2*Math.log(1-p));x=-tail(q);}
+  else{q=p-0.5;r=q*q;
+    var num=(((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q;
+    var den=(((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1);
+    x=num/den;}
+  return refineNormInv(x,p);
+}
+// Abramowitz-Stegun erf (abs. error <1.5e-7) + Newton steps polish Acklam estimate
+function erfAS(x){
+  if(x===0)return 0;
+  var t=1/(1+0.3275911*Math.abs(x));
+  var y=1-((((1.061405429*t-1.453152027)*t+1.421413741)*t-0.284496736)*t+0.254829592)*t*Math.exp(-x*x);
+  return x<0?-y:y;
+}
+function normCdf(x){return 0.5*(1+erfAS(x/Math.SQRT2));}
+function refineNormInv(x,p){
+  for(var i=0;i<3;i++){
+    var pdf=Math.exp(-x*x/2)/Math.sqrt(2*Math.PI);
+    if(pdf<=0)break;
+    x-=(normCdf(x)-p)/pdf;
+  }
+  return x;
+}
+var DEFAULTS={r0:3,coverage:0.8,halfLife:180,sigma:0.5,a0:20,veMax:0.95,
+  boosterMonth:6,boosterCoverage:0.7,boosterFold:8,horizonMonths:24,strata:16};
+function withDefaults(p){var o={},k;for(k in DEFAULTS)o[k]=DEFAULTS[k];if(p)for(k in p)o[k]=p[k];return o;}
+// quantile strata of lognormal decay rate lambda; median = ln2/halfLife
+function makeStrata(p){
+  p=withDefaults(p);var lamMed=Math.LN2/p.halfLife,out=[],n=p.strata,i,z;
+  for(i=0;i<n;i++){z=normInv((i+0.5)/n);
+    out.push({weight:1/n,lambda:lamMed*Math.exp(p.sigma*z),z:z});}
+  return out;
+}
+function veIndividual(tDays,lambda,p,fold){
+  p=withDefaults(p);return veFromAntibody(antibody(tDays,lambda,p.a0*(fold||1)),p.veMax);
+}
+function meanVE(tDays,p,fold){
+  p=withDefaults(p);var st=makeStrata(p),s=0,i;
+  for(i=0;i<st.length;i++)s+=st[i].weight*veIndividual(tDays,st[i].lambda,p,fold);
+  return s;
+}
+// fraction of vaccinees whose VE has fallen below a threshold at time t
+function fracBelowVE(tDays,p,threshold){
+  p=withDefaults(p);var st=makeStrata(p),s=0,i;
+  for(i=0;i<st.length;i++)if(veIndividual(tDays,st[i].lambda,p)<threshold)s+=st[i].weight;
+  return s;
+}
+/* Stratified SIR. Groups: unvaccinated + strata x {primary, boosted}.
+   State per group: S,I,R (fractions of total population). RK4, dt=0.5d. */
+function simulate(rawParams,opts){
+  var p=withDefaults(rawParams);opts=opts||{};
+  var useBooster=opts.booster!==false&&p.boosterMonth>0&&p.boosterCoverage>0;
+  var strata=makeStrata(p),groups=[],i,j;
+  groups.push({kind:'unvacc',lambda:0,stage:0,share:1-p.coverage});
+  for(i=0;i<strata.length;i++)for(j=0;j<2;j++)
+    groups.push({kind:'vacc',lambda:strata[i].lambda,stage:j,
+      share:j===0?p.coverage*strata[i].weight:0});
+  var G=groups.length,seedI=opts.seedI!=null?opts.seedI:0.0005;
+  var y=new Float64Array(G*3);
+  for(i=0;i<G;i++){y[i*3]=Math.max(groups[i].share-seedI*groups[i].share,0);
+    y[i*3+1]=seedI*groups[i].share;y[i*3+2]=0;}
+  var beta=p.r0*GAMMA,horizon=p.horizonMonths*30.4375,dt=0.5;
+  var boosterDay=p.boosterMonth*30.4375,boosted=false;
+  var cumBreak=0,cumAll=seedI,series=[];
+  function veOf(g,t){
+    if(g.kind==='unvacc')return 0;
+    if(g.stage===1)return veIndividual(Math.max(t-boosterDay,0),g.lambda,p,p.boosterFold);
+    return veIndividual(t,g.lambda,p);
+  }
+  function deriv(t,yv,out){
+    var Itot=0,k;for(k=0;k<G;k++)Itot+=yv[k*3+1];
+    var foi=beta*Itot; // N=1
+    for(k=0;k<G;k++){
+      var inf=foi*(1-veOf(groups[k],t))*yv[k*3];
+      out[k*3]=-inf;out[k*3+1]=inf-GAMMA*yv[k*3+1];out[k*3+2]=GAMMA*yv[k*3+1];
+    }
+    return Itot;
+  }
+  var k1=new Float64Array(G*3),k2=new Float64Array(G*3),k3=new Float64Array(G*3),
+      k4=new Float64Array(G*3),tmp=new Float64Array(G*3);
+  function record(t){
+    var S=0,I=0,R=0,susc=0,k;
+    for(k=0;k<G;k++){S+=y[k*3];I+=y[k*3+1];R+=y[k*3+2];
+      susc+=(1-veOf(groups[k],t))*y[k*3];}
+    series.push({t:t,month:t/30.4375,S:S,I:I,R:R,reff:p.r0*susc,
+      meanVE:meanVE(t,p),cumBreak:cumBreak,cumAll:cumAll});
+  }
+  record(0);
+  var steps=Math.round(horizon/dt),s,t;
+  for(s=0;s<steps;s++){
+    t=s*dt;
+    if(useBooster&&!boosted&&t>=boosterDay){
+      // move boosterCoverage of each primary stratum's S (and I/R shares stay put:
+      // only susceptibles benefit in this model) into the boosted sub-layer
+      for(i=0;i<strata.length;i++){
+        var gi=1+i*2,gb=gi+1,move=p.boosterCoverage*y[gi*3];
+        y[gi*3]-=move;y[gb*3]+=move;
+      }
+      boosted=true;
+    }
+    // track incidence over the step with midpoint force of infection (approx)
+    deriv(t,y,k1);
+    for(i=0;i<G*3;i++)tmp[i]=y[i]+0.5*dt*k1[i];deriv(t+dt/2,tmp,k2);
+    for(i=0;i<G*3;i++)tmp[i]=y[i]+0.5*dt*k2[i];deriv(t+dt/2,tmp,k3);
+    for(i=0;i<G*3;i++)tmp[i]=y[i]+dt*k3[i];deriv(t+dt,tmp,k4);
+    for(i=0;i<G;i++){
+      var inc=-dt*(k1[i*3]+2*k2[i*3]+2*k3[i*3]+k4[i*3])/6;
+      cumAll+=inc;if(groups[i].kind==='vacc')cumBreak+=inc;
+    }
+    for(i=0;i<G*3;i++)y[i]=Math.max(y[i]+dt*(k1[i]+2*k2[i]+2*k3[i]+k4[i])/6,0);
+    if((s+1)%14===0||s===steps-1)record(t+dt); // weekly-ish
+  }
+  var peak=series[0];for(i=0;i<series.length;i++)if(series[i].I>peak.I)peak=series[i];
+  var last=series[series.length-1];
+  return {params:p,series:series,summary:{
+    peakI:peak.I,peakMonth:peak.month,attackRate:last.cumAll,
+    breakthrough:last.cumBreak,finalR:last.R,
+    veStart:meanVE(0,p),ve6m:meanVE(182.6,p),ve12m:meanVE(365.25,p),
+    reffStart:series[0].reff,boosted:boosted}};
+}
+/* ---------- UI ---------- */
+var PRESETS={
+  typical:{r0:3,coverage:0.8,halfLife:180,sigma:0.5,a0:20,veMax:0.95,boosterMonth:6,boosterCoverage:0.7,boosterFold:8,horizonMonths:24},
+  fast:{r0:4,coverage:0.85,halfLife:90,sigma:0.6,a0:12,veMax:0.92,boosterMonth:4,boosterCoverage:0.7,boosterFold:10,horizonMonths:24},
+  durable:{r0:2.5,coverage:0.75,halfLife:540,sigma:0.35,a0:30,veMax:0.97,boosterMonth:12,boosterCoverage:0.6,boosterFold:5,horizonMonths:36},
+  hetero:{r0:3,coverage:0.8,halfLife:180,sigma:1.1,a0:20,veMax:0.95,boosterMonth:6,boosterCoverage:0.7,boosterFold:8,horizonMonths:24}};
+var state={params:Object.assign({},PRESETS.typical),withB:null,withoutB:null};
+var KEYS=['r0','coverage','halfLife','sigma','a0','veMax','boosterMonth','boosterCoverage','boosterFold','horizonMonths'];
+function fmtPct(x){return (100*x).toFixed(1)+'%';}
+function syncLabels(){
+  var p=state.params;
+  var map={r0:p.r0.toFixed(1),coverage:fmtPct(p.coverage),halfLife:p.halfLife+' 天',
+    sigma:p.sigma.toFixed(2),a0:p.a0+'×',veMax:fmtPct(p.veMax),
+    boosterMonth:p.boosterMonth===0?'不打':('第 '+p.boosterMonth+' 月'),
+    boosterCoverage:fmtPct(p.boosterCoverage),boosterFold:p.boosterFold+'×',
+    horizonMonths:p.horizonMonths+' 月'};
+  KEYS.forEach(function(k){var el=document.getElementById('v-'+k);if(el)el.textContent=map[k];
+    var inp=document.getElementById(k);if(inp)inp.value=p[k];});
+}
+function ctx2d(id){try{var c=document.getElementById(id);return c&&c.getContext?c.getContext('2d'):null;}catch(e){return null;}}
+function axes(ctx,W,H,xlab){
+  ctx.strokeStyle='#2b3d66';ctx.fillStyle='#9db0d6';ctx.font='12px system-ui';ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(52,14);ctx.lineTo(52,H-34);ctx.lineTo(W-14,H-34);ctx.stroke();
+  ctx.fillText(xlab,W-90,H-12);
+}
+function plotLine(ctx,pts,W,H,xMax,yMax,color){
+  ctx.strokeStyle=color;ctx.lineWidth=2.2;ctx.beginPath();
+  pts.forEach(function(pt,i){var x=52+(W-66)*pt[0]/xMax,y=(H-34)-(H-52)*Math.min(pt[1]/yMax,1.05);
+    if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);});
+  ctx.stroke();
+}
+function draw(){
+  var p=state.params,xMax=p.horizonMonths;
+  var ctx=ctx2d('chart-ve');
+  if(ctx){var W=860,H=320;ctx.clearRect(0,0,W,H);axes(ctx,W,H,'月份');
+    var rMax=Math.max(2,Math.ceil(p.r0));
+    // Reff=1 threshold on Reff scale
+    var y1=(H-34)-(H-52)/rMax;ctx.strokeStyle='#ff6b8a';ctx.setLineDash([5,5]);
+    ctx.beginPath();ctx.moveTo(52,y1);ctx.lineTo(W-14,y1);ctx.stroke();ctx.setLineDash([]);
+    plotLine(ctx,state.withB.series.map(function(s){return[s.month,s.meanVE*rMax];}),W,H,xMax,rMax,'#4cc9f0');
+    plotLine(ctx,state.withB.series.map(function(s){return[s.month,s.reff];}),W,H,xMax,rMax,'#ffd166');
+    ctx.fillStyle='#9db0d6';ctx.fillText('VE 0–100%（藍，縮放至圖高）',58,26);
+    ctx.fillText('R_eff 上限 '+rMax,58,44);
+    if(p.boosterMonth>0){var bx=52+(W-66)*p.boosterMonth/xMax;
+      ctx.strokeStyle='#5eeaa0';ctx.setLineDash([3,4]);ctx.beginPath();
+      ctx.moveTo(bx,14);ctx.lineTo(bx,H-34);ctx.stroke();ctx.setLineDash([]);
+      ctx.fillStyle='#5eeaa0';ctx.fillText('追加劑',bx+4,26);}}
+  ctx=ctx2d('chart-epi');
+  if(ctx){W=860;H=320;ctx.clearRect(0,0,W,H);axes(ctx,W,H,'月份');
+    var yMax=Math.max(state.withB.summary.peakI,state.withoutB.summary.peakI,0.01)*1.15;
+    plotLine(ctx,state.withoutB.series.map(function(s){return[s.month,s.I];}),W,H,xMax,yMax,'#ff6b8a');
+    plotLine(ctx,state.withB.series.map(function(s){return[s.month,s.I];}),W,H,xMax,yMax,'#4cc9f0');
+    ctx.fillStyle='#9db0d6';ctx.fillText('峰值 '+(100*yMax/1.15).toFixed(1)+'%',58,26);}
+}
+function refresh(){
+  syncLabels();
+  state.withB=simulate(state.params,{booster:true});
+  state.withoutB=simulate(state.params,{booster:false});
+  var a=state.withB.summary,b=state.withoutB.summary,p=state.params;
+  var kpis=[['初始平均 VE',fmtPct(a.veStart)],['6 個月後 VE',fmtPct(a.ve6m)],
+    ['12 個月後 VE',fmtPct(a.ve12m)],['初始 R_eff',a.reffStart.toFixed(2)],
+    ['突破性感染（累計）',fmtPct(a.breakthrough)],['總感染率',fmtPct(a.attackRate)],
+    ['疫情峰值',fmtPct(a.peakI)],['峰值月份','第 '+a.peakMonth.toFixed(1)+' 月']];
+  document.getElementById('kpis').innerHTML=kpis.map(function(k){
+    return '<div class="kpi"><div class="v">'+k[1]+'</div><div class="k">'+k[0]+'</div></div>';}).join('');
+  var saved=b.breakthrough-a.breakthrough;
+  document.getElementById('insight').textContent=
+    '異質性 σ='+p.sigma.toFixed(2)+' 時，12 個月後有 '+fmtPct(fracBelowVE(365.25,p,0.5))+
+    ' 的接種者 VE 已跌破 50%（平均 VE 會掩蓋這條長尾）。'+
+    (p.boosterMonth>0?('第 '+p.boosterMonth+' 月追加劑使突破性感染減少 '+fmtPct(Math.max(saved,0))+
+      '（佔總人口），總感染率由 '+fmtPct(b.attackRate)+' 降至 '+fmtPct(a.attackRate)+'。')
+      :'目前未排追加劑，可把「追加劑月份」拉到 1–18 比較差異。');
+  function row(name,x,y,f){return '<tr><td>'+name+'</td><td>'+f(x)+'</td><td>'+f(y)+'</td><td>'+f(x-y)+'</td></tr>';}
+  document.getElementById('cmp-body').innerHTML=
+    row('累計突破性感染',a.breakthrough,b.breakthrough,fmtPct)+
+    row('總感染率',a.attackRate,b.attackRate,fmtPct)+
+    row('疫情峰值（現症比例）',a.peakI,b.peakI,fmtPct)+
+    row('峰值月份',a.peakMonth,b.peakMonth,function(v){return v.toFixed(1);});
+  draw();
+}
+function setParam(k,v){state.params[k]=v;refresh();}
+KEYS.forEach(function(k){var el=document.getElementById(k);
+  if(el)el.addEventListener('input',function(){state.params[k]=parseFloat(el.value);refresh();});});
+document.querySelectorAll('#presets button').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    state.params=Object.assign({},PRESETS[btn.getAttribute('data-preset')]);refresh();});});
+var rb=document.getElementById('reset');
+if(rb)rb.addEventListener('click',function(){state.params=Object.assign({},PRESETS.typical);refresh();});
+refresh();
+window.__app={antibody:antibody,veFromAntibody:veFromAntibody,normInv:normInv,
+  makeStrata:makeStrata,veIndividual:veIndividual,meanVE:meanVE,fracBelowVE:fracBelowVE,
+  simulate:simulate,state:state,setParam:setParam,refresh:refresh,DEFAULTS:DEFAULTS,HILL:HILL};
+</script>
+</body>
+</html>
